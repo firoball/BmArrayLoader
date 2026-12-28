@@ -1,24 +1,25 @@
 using System.Collections.Generic;
 
-namespace BmArrayLoader;
-
-public class LoaderSelector
+namespace BmArrayLoader
 {
-    private List<Loader> m_loaders = new List<Loader>();
+    public class LoaderSelector
+    {
+        private List<Loader> m_loaders = new List<Loader>();
 
-    public void RegisterLoader(Loader loader)
-    {
-        if (!m_loaders.Contains(loader))
-            m_loaders.Add(loader);
-    }
-    
-    public Loader GetLoader(string fileName)
-    {
-        foreach (Loader loader in m_loaders)
+        public void RegisterLoader(Loader loader)
         {
-            if (loader.Accepts(fileName))
-                return loader;
+            if (!m_loaders.Contains(loader))
+                m_loaders.Add(loader);
         }
-        return null;
+
+        public Loader GetLoader(string fileName)
+        {
+            foreach (Loader loader in m_loaders)
+            {
+                if (loader.Accepts(fileName))
+                    return loader;
+            }
+            return null;
+        }
     }
 }

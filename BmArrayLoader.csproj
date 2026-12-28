@@ -28,6 +28,7 @@
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)' == 'DebugDLL' ">
+    <OutputType>Library</OutputType>
     <TargetFramework>netstandard2.1</TargetFramework>
     <DebugSymbols>true</DebugSymbols>
     <DebugType>full</DebugType>
@@ -38,6 +39,7 @@
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)' == 'ReleaseDLL' ">
+    <OutputType>Library</OutputType>
     <TargetFramework>netstandard2.1</TargetFramework>
     <DebugType>pdbonly</DebugType>
     <Optimize>true</Optimize>

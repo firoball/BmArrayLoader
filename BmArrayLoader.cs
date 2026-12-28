@@ -1,20 +1,21 @@
-namespace BmArrayLoader;
-
-public class BmArrayLoader
+namespace BmArrayLoader
 {
-    private static LoaderSelector s_loaderSelector = new LoaderSelector();
-
-    static BmArrayLoader()
+    public class BmArrayLoader
     {
-        //register new loaders here
-        s_loaderSelector.RegisterLoader(new PcxLoader());
-        s_loaderSelector.RegisterLoader(new LbmLoader());
+        private static LoaderSelector s_loaderSelector = new LoaderSelector();
+
+        static BmArrayLoader()
+        {
+            //register new loaders here
+            s_loaderSelector.RegisterLoader(new PcxLoader());
+            s_loaderSelector.RegisterLoader(new LbmLoader());
+        }
+
+        public static Loader GetLoader(string file)
+        {
+            return s_loaderSelector.GetLoader(file);
+        }
+
+
     }
-
-    public static Loader GetLoader(string file)
-    {
-        return s_loaderSelector.GetLoader(file);
-    }
-
-
 }

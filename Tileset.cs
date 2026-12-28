@@ -58,12 +58,9 @@ namespace BmArrayLoader
             if (idx == -1)
             {
                 //derive new index map from master
-                int sizeX = offsetX + width;
-                int sizeY = offsetY + height;
-
-                if (sizeX > 0 && sizeY > 0 &&
+                if (offsetX >= 0 && offsetY >= 0 &&
                     width > 0 && height > 0 &&
-                    sizeX <= m_master.Width && sizeY <= m_master.Height)
+                    width <= m_master.Width - offsetX && height <= m_master.Height - offsetY)
                 {
                     Indexmap indexmap = new Indexmap(offsetX, offsetY, width, height);
                     int srcIdx = 0;

@@ -22,6 +22,7 @@ namespace BmArrayLoader
 
         protected override bool LoadInternal()
         {
+            m_offset = 0;
             return ReadHeader();
         }
 
@@ -47,11 +48,16 @@ namespace BmArrayLoader
                     m_offset += 4; //skip scrolling info
                     m_offset += 54; //skip padding
 
-                    int depth = bpp * planes;
                     int width = maxX - minX + 1;
                     int height = maxY - minY + 1;
-                    if ((depth == 8) && (width > 0) && (height > 0))
+                    if (bpp == 8 && planes == 1)
                     {
+                        if (!IsValidSize(width, height) || m_bytesPerLine < width)
+                        {
+                            Console.WriteLine("PcxLoader ERROR: Corrupted header data found.");
+                            return false;
+                        }
+
                         m_width = width;
                         m_height = height;
                         return ReadBody();
@@ -74,56 +80,63 @@ namespace BmArrayLoader
             int paddedIdx = 0;
             int paddedSize = m_height * m_bytesPerLine;
             byte value;
+            bool clipped = false;
             while (paddedIdx < paddedSize)
             {
-                byte selector = ReadByte();
-                if (selector > 192)
+                int count = 1;
+                value = ReadByte();
+                if (value > 192) //run length marker
                 {
-                    int count = selector & 0x3F;
+                    count = value & 0x3F;
                     value = ReadByte();
-                    if (paddedIdx + count - 1 < paddedSize)
+                    if (count > paddedSize - paddedIdx)
                     {
-                        for (int i = 0; i < count; i++)
-                        {
-                            if (paddedIdx % m_bytesPerLine < m_width && tgtIdx < m_tileset.Master.Size) //don't copy padding
-                                m_tileset.Master[tgtIdx++] = value;
-                            paddedIdx++;
-                        }
-                    }
-                    else
-                    {
-                        Console.WriteLine("PcxLoader ERROR: Corrupted image data found.");
-                        return false;
+                        count = paddedSize - paddedIdx;
+                        clipped = true;
                     }
                 }
-                else
+
+                for (int i = 0; i < count; i++)
                 {
-                    if (paddedIdx % m_bytesPerLine < m_width && tgtIdx < m_tileset.Master.Size) //don't copy padding
-                        m_tileset.Master[tgtIdx++] = selector;
+                    if (paddedIdx % m_bytesPerLine < m_width) //don't copy padding
+                        m_tileset.Master[tgtIdx++] = value;
                     paddedIdx++;
                 }
             }
+
+            if (clipped)
+                Console.WriteLine("PcxLoader INFO: Ignoring superfluous image data.");
             return ReadPalette();
         }
 
         private bool ReadPalette()
         {
             int length = 3 * 256;
-            if (m_offset + length + 1 <= m_bytes.Length)
+            int lastPosition = m_bytes.Length - length - 1;
+
+            //the palette follows the image data or else is located at the end of the file
+            if (m_offset <= lastPosition && m_bytes[m_offset] != c_palette && m_bytes[lastPosition] == c_palette)
             {
-                if (ReadByte() == c_palette)
-                {
-                    int palIdx = 0;
-                    for (int i = length; i > 0; i -= 3)
-                    {
-                        m_tileset.Palette[palIdx][0] = ReadByte(); //R
-                        m_tileset.Palette[palIdx][1] = ReadByte(); //G
-                        m_tileset.Palette[palIdx][2] = ReadByte(); //B
-                        palIdx++;
-                    }
-                    return true;
-                }
+                Console.WriteLine("PcxLoader INFO: Ignoring superfluous data before palette.");
+                m_offset = lastPosition;
             }
+
+            if (m_offset <= lastPosition && ReadByte() == c_palette)
+            {
+                int palIdx = 0;
+                for (int i = length; i > 0; i -= 3)
+                {
+                    m_tileset.Palette[palIdx][0] = ReadByte(); //R
+                    m_tileset.Palette[palIdx][1] = ReadByte(); //G
+                    m_tileset.Palette[palIdx][2] = ReadByte(); //B
+                    palIdx++;
+                }
+
+                if (m_offset < m_bytes.Length)
+                    Console.WriteLine("PcxLoader INFO: Ignoring superfluous data after palette.");
+                return true;
+            }
+
             Console.WriteLine("PcxLoader ERROR: Corrupted palette data found.");
             return false;
         }

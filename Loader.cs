@@ -6,6 +6,9 @@ namespace BmArrayLoader
 {
     public abstract class Loader
     {
+        /// <summary>Largest accepted image width and height in pixels.</summary>
+        protected const int c_maxDimension = 16384;
+
         protected byte[] m_pattern;
         protected string m_type;
         protected byte[] m_bytes;
@@ -25,10 +28,10 @@ namespace BmArrayLoader
                 m_tileset = new Tileset();
                 loaded = LoadInternal();
             }
-            catch
+            catch (Exception e)
             {
                 loaded = false;
-                Console.WriteLine("Loader ERROR: Loading " + fileName + " failed!");
+                Console.WriteLine("Loader ERROR: Loading " + fileName + " failed! " + e.Message);
             }
             tileset = loaded ? m_tileset : null;
             
@@ -64,6 +67,12 @@ namespace BmArrayLoader
         public string GetFileType()
         {
             return m_type;
+        }
+
+        protected static bool IsValidSize(int width, int height)
+        {
+            return width > 0 && width <= c_maxDimension &&
+                height > 0 && height <= c_maxDimension;
         }
 
         protected virtual bool LoadInternal()

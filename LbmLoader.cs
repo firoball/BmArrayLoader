@@ -8,16 +8,27 @@ namespace BmArrayLoader
         private int m_height;
         private int m_compressed;
         private int m_offset;
+        private bool m_hasHeader;
+        private bool m_hasBody;
+
+        private const int c_headerLength = 20;
+        private const int c_maxColormapLength = 3 * 256;
 
         public LbmLoader() : base()
         {
-            m_pattern = new byte [] { 0x46, 0x4F, 0x52, 0x4D, 0x0 }; //LbmChunk.Form
+            m_pattern = new byte [] { 0x46, 0x4F, 0x52, 0x4D }; //LbmChunk.Form
             m_type = "LBM";
             m_offset = 0;
         }
 
         protected override bool LoadInternal()
         {
+            m_offset = 0;
+            m_width = 0;
+            m_height = 0;
+            m_compressed = 0;
+            m_hasHeader = false;
+            m_hasBody = false;
             return ReadChunks();
         }
 
@@ -25,7 +36,8 @@ namespace BmArrayLoader
         {
             bool status = false;
             bool first = true;
-            if (m_bytes.Length > 8)
+            int formEnd = m_bytes.Length;
+            if (m_bytes.Length >= 12)
             {
                 do
                 {
@@ -35,46 +47,53 @@ namespace BmArrayLoader
                         Console.WriteLine("LbmLoader ERROR: Unsupported image format found.");
                         return false;
                     }
-                    first = false;
                     int length = ReadInt32();
-                    int padding = length % 2;
-                    if (m_offset + length + padding <= m_bytes.Length)
-                    {
-                        switch (chunkId)
-                        {
-                            case (int)LbmChunk.Form:
-                                status = ReadForm(length);
-                                //FORM is container for all other chunks, therefore don't apply padding here - it is at eof
-                                break;
-
-                            case (int)LbmChunk.Bmhd:
-                                status = ReadHeader(length);
-                                m_offset += padding;
-                                break;
-
-                            case (int)LbmChunk.Cmap:
-                                status = ReadColormap(length);
-                                m_offset += padding;
-                                break;
-
-                            case (int)LbmChunk.Body:
-                                status = ReadBody(length);
-                                m_offset += padding;
-                                //BODY is optional - file might only contain color palette
-                                break;
-
-                            default:
-                                status = SkipChunk(length);
-                                m_offset += padding;
-                                break;
-                        }
-                    }
-                    else
+                    int padding = length & 1;
+                    if (length < 0 || length > formEnd - m_offset)
                     {
                         Console.WriteLine("LbmLoader ERROR: Truncated chunk found.");
-                        status = false;
+                        return false;
                     }
-                } while (status && (m_bytes.Length - m_offset > 4)); //make sure padding byte does not start another iteration
+
+                    if (first)
+                    {
+                        //data following the outer FORM chunk is not part of the image
+                        formEnd = m_offset + length;
+                        first = false;
+                    }
+
+                    //FORM is the container of all other chunks, parsing continues inside of it
+                    if (chunkId == (int)LbmChunk.Form)
+                    {
+                        status = ReadForm(length);
+                        continue;
+                    }
+
+                    int nextChunk = m_offset + length + padding;
+                    switch (chunkId)
+                    {
+                        case (int)LbmChunk.Bmhd:
+                            status = ReadHeader(length);
+                            break;
+
+                        case (int)LbmChunk.Cmap:
+                            status = ReadColormap(length);
+                            break;
+
+                        case (int)LbmChunk.Body:
+                            status = ReadBody(length);
+                            //BODY is optional - file might only contain color palette
+                            break;
+
+                        default:
+                            status = true;
+                            break;
+                    }
+                    m_offset = nextChunk;
+                } while (status && (formEnd - m_offset >= 8));
+
+                if (status && m_bytes.Length > formEnd + (formEnd & 1))
+                    Console.WriteLine("LbmLoader INFO: Ignoring superfluous data after FORM chunk.");
             }
 
             return status;
@@ -82,6 +101,12 @@ namespace BmArrayLoader
 
         private bool ReadForm(int length)
         {
+            if (length < 4)
+            {
+                Console.WriteLine("LbmLoader ERROR: Truncated chunk found.");
+                return false;
+            }
+
             int type = ReadInt32();
             switch (type)
             {
@@ -100,6 +125,12 @@ namespace BmArrayLoader
 
         private bool ReadHeader(int length)
         {
+            if (length != c_headerLength)
+            {
+                Console.WriteLine("LbmLoader ERROR: Corrupted header data found.");
+                return false;
+            }
+
             m_width = ReadInt16();
             m_height = ReadInt16();
             m_offset += 4; //skip stuff
@@ -109,6 +140,7 @@ namespace BmArrayLoader
             m_offset += 9; //skip stuff
             if (depth == 0 || depth == 8) //only palette or indexed color supported
             {
+                m_hasHeader = true;
                 return true;
             }
             else
@@ -120,6 +152,13 @@ namespace BmArrayLoader
 
         private bool ReadBody(int length)
         {
+            if (!m_hasHeader || m_hasBody || !IsValidSize(m_width, m_height))
+            {
+                Console.WriteLine("LbmLoader ERROR: Corrupted body data found.");
+                return false;
+            }
+            m_hasBody = true;
+
             m_tileset.InitMaster(m_width, m_height);
             switch (m_compressed)
             {
@@ -137,105 +176,96 @@ namespace BmArrayLoader
 
         private bool ReadUncompressed(int length)
         {
-            //LBM applies padding to get lines with n*16 bit length
-            //parser only supports depth of 8 bit (=1 byte), therefore just pad odd width with 1 byte
-            int linePadding = m_width % 2;
-//            if ((m_width % 16) != 0)
-//                linePadding = 16 - (m_width % 16); //TODO this is wrong - BIT not byte, index buffer will always have 8 bit -> check even/odd width only
-            int lineIdx;
+            //lines are padded to an even number of bytes
+            int lineSize = m_width + (m_width & 1);
+            int paddedSize = lineSize * m_height;
             int tgtIdx = 0;
 
-            for (int i = 0; i < length; i++)
+            for (int i = 0; i < Math.Min(length, paddedSize); i++)
             {
-                if (tgtIdx < m_tileset.Master.Size - 1)
-                {
-                    lineIdx = i % (m_width + linePadding);
-                    if (lineIdx < m_width)
-                    {
-                        m_tileset.Master[tgtIdx++] = ReadByte();
-                    }
-                    else
-                        m_offset++; //ignore padding
-                }
-                else
-                {
-                    Console.WriteLine("LbmLoader ERROR: Corrupted body data found.");
-                    return false;
-                }
+                byte value = ReadByte();
+                if (i % lineSize < m_width)
+                    m_tileset.Master[tgtIdx++] = value;
             }
 
-            return true;
+            return CheckImage(tgtIdx, length > paddedSize);
         }
 
         private bool ReadCompressed(int length)
         {
-            byte selector;
-            byte value;
-            int count;
+            //lines are padded to an even number of bytes before compression
+            int lineSize = m_width + (m_width & 1);
+            int paddedSize = lineSize * m_height;
+            int paddedIdx = 0;
             int tgtIdx = 0;
-            for (int i = 0; i < length; i++)
+            int end = m_offset + length;
+            bool clipped = false;
+
+            while (m_offset < end && paddedIdx < paddedSize)
             {
-                selector = ReadByte();
-                if (selector < 128)
+                byte selector = ReadByte();
+                if (selector == 128) //no operation
+                    continue;
+
+                bool literal = selector < 128;
+                int count = literal ? selector + 1 : 257 - selector;
+                if (count > paddedSize - paddedIdx)
                 {
-                    count = selector + 1;
-                    if ((tgtIdx < m_tileset.Master.Size - count) && (i + 1 < length - count))
-                    {
-                        for (int j = 0; j < count; j++)
-                            m_tileset.Master[tgtIdx++] = ReadByte();
-                        i += count; //update iterator
-                    }
-                    else
-                    {
-                        Console.WriteLine("LbmLoader ERROR: Corrupted body data found.");
-                        return false;
-                    }
+                    count = paddedSize - paddedIdx;
+                    clipped = true;
                 }
-                else if (selector > 128)
+
+                int sourceBytes = literal ? count : 1;
+                if (sourceBytes > end - m_offset)
                 {
-                    count = 257 - selector;
-                    if (tgtIdx < m_tileset.Master.Size - 1)
-                    {
+                    Console.WriteLine("LbmLoader ERROR: Corrupted body data found.");
+                    return false;
+                }
+
+                byte value = 0;
+                if (!literal)
+                    value = ReadByte();
+
+                for (int i = 0; i < count; i++)
+                {
+                    if (literal)
                         value = ReadByte();
-                        for (int j = 0; j < count; j++)
-                            m_tileset.Master[tgtIdx++] = value;
-                        i++; //update iterator
-                    }
-                    else
-                    {
-                        Console.WriteLine("LbmLoader ERROR: Corrupted body data found.");
-                        return false;
-                    }
-                }
-                else //ignore value 128
-                {
-                    m_offset++;
+                    if (paddedIdx % lineSize < m_width) //don't copy padding
+                        m_tileset.Master[tgtIdx++] = value;
+                    paddedIdx++;
                 }
             }
+
+            return CheckImage(tgtIdx, clipped || m_offset < end);
+        }
+
+        private bool CheckImage(int pixels, bool superfluous)
+        {
+            if (pixels != m_tileset.Master.Size)
+            {
+                Console.WriteLine("LbmLoader ERROR: Truncated body data found.");
+                return false;
+            }
+
+            if (superfluous)
+                Console.WriteLine("LbmLoader INFO: Ignoring superfluous body data.");
             return true;
         }
 
         private bool ReadColormap(int length)
         {
-            if (length % 3 == 0)
+            if (length % 3 != 0 || length > c_maxColormapLength)
             {
-                int palIdx = 0;
-                for (int i = length; i > 0; i -= 3)
-                {
-                    m_tileset.Palette[palIdx][0] = ReadByte(); //R
-                    m_tileset.Palette[palIdx][1] = ReadByte(); //G
-                    m_tileset.Palette[palIdx][2] = ReadByte(); //B
-                    palIdx++;
-                }
-                return true;
-            }
-            else //truncated chunk
+                Console.WriteLine("LbmLoader ERROR: Corrupted palette data found.");
                 return false;
-        }
+            }
 
-        private bool SkipChunk(int length)
-        {
-            m_offset += length; //just ignore contents
+            for (int palIdx = 0; palIdx < length / 3; palIdx++)
+            {
+                m_tileset.Palette[palIdx][0] = ReadByte(); //R
+                m_tileset.Palette[palIdx][1] = ReadByte(); //G
+                m_tileset.Palette[palIdx][2] = ReadByte(); //B
+            }
             return true;
         }
 
